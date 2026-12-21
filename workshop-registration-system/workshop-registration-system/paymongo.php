@@ -1,0 +1,209 @@
+<?php
+// PayMongo online payments (GCash, Maya, cards, QR Ph...).
+// Participants pay on PayMongo's hosted checkout page; the registration becomes Paid automatically:
+//   1. PayMongo's webhook calls paymongo_webhook.php (works on a public site such as Railway), and
+//   2. when the participant comes back, payment_return.php asks PayMongo for the result (also works on XAMPP).
+// Settings (config.php 'paymongo' => [...] or environment variables):
+//   PAYMONGO_SECRET_KEY      sk_test_... (test mode) or sk_live_...
+//   PAYMONGO_WEBHOOK_SECRET  whsk_... secret of the webhook endpoint (for paymongo_webhook.php)
+//   PAYMONGO_METHODS         optional, default "gcash,paymaya,card,qrph"
+//   APP_URL                  optional, e.g. https://your-app.up.railway.app (detected automatically)
+
+function paymongo_config()
+{
+    static $c = null;
+    if ($c !== null) {
+        return $c;
+    }
+    $file = file_exists(__DIR__ . '/config.php') ? require __DIR__ . '/config.php' : [];
+    $p    = (is_array($file) && isset($file['paymongo']) && is_array($file['paymongo'])) ? $file['paymongo'] : [];
+    $env  = function ($name, $default = '') {
+        $v = getenv($name);
+        return ($v !== false && $v !== '') ? $v : $default;
+    };
+    $methods = $p['methods'] ?? $env('PAYMONGO_METHODS', 'gcash,paymaya,card,qrph');
+    $c = [
+        'secret_key'     => $p['secret_key']     ?? $env('PAYMONGO_SECRET_KEY'),
+        'webhook_secret' => $p['webhook_secret'] ?? $env('PAYMONGO_WEBHOOK_SECRET'),
+        'methods'        => array_values(array_filter(array_map('trim', is_array($methods) ? $methods : explode(',', $methods)))),
+        'api_base'       => rtrim($p['api_base'] ?? $env('PAYMONGO_API_BASE', 'https://api.paymongo.com'), '/'),
+        'app_url'        => rtrim($p['app_url'] ?? $env('APP_URL'), '/'),
+    ];
+    return $c;
+}
+
+function paymongo_enabled()
+{
+    return paymongo_config()['secret_key'] !== '';
+}
+
+// Base address of this app, used for the success / cancel links.
+function app_base_url()
+{
+    $c = paymongo_config();
+    if ($c['app_url'] !== '') {
+        return $c['app_url'];
+    }
+    $https = (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off')
+          || (($_SERVER['HTTP_X_FORWARDED_PROTO'] ?? '') === 'https');
+    $dir = rtrim(str_replace('\\', '/', dirname($_SERVER['SCRIPT_NAME'] ?? '/')), '/');
+    return ($https ? 'https' : 'http') . '://' . ($_SERVER['HTTP_HOST'] ?? 'localhost') . $dir;
+}
+
+// Calls the PayMongo API. Returns [http_code, decoded_json_or_null, error_text].
+function paymongo_request($method, $path, $body = null)
+{
+    $c   = paymongo_config();
+    $url = $c['api_base'] . $path;
+    $headers = ['Authorization: Basic ' . base64_encode($c['secret_key'] . ':'), 'Accept: application/json'];
+    $payload = $body === null ? null : json_encode($body);
+    if ($payload !== null) {
+        $headers[] = 'Content-Type: application/json';
+    }
+
+    if (function_exists('curl_init')) {
+        $ch = curl_init($url);
+        curl_setopt_array($ch, [
+            CURLOPT_CUSTOMREQUEST  => $method,
+            CURLOPT_HTTPHEADER     => $headers,
+            CURLOPT_RETURNTRANSFER => true,
+            CURLOPT_TIMEOUT        => 20,
+        ]);
+        if ($payload !== null) {
+            curl_setopt($ch, CURLOPT_POSTFIELDS, $payload);
+        }
+        $resp = curl_exec($ch);
+        $code = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
+        $err  = curl_error($ch);
+        curl_close($ch);
+        if ($resp === false) {
+            return [0, null, 'Could not reach PayMongo: ' . $err];
+        }
+    } else {
+        $ctx = stream_context_create(['http' => [
+            'method' => $method, 'header' => implode("\r\n", $headers), 'content' => $payload ?? '',
+            'timeout' => 20, 'ignore_errors' => true,
+        ]]);
+        $resp = @file_get_contents($url, false, $ctx);
+        $code = 0;
+        if (isset($http_response_header[0]) && preg_match('/\s(\d{3})\s/', $http_response_header[0], $m)) {
+            $code = (int) $m[1];
+        }
+        if ($resp === false) {
+            return [0, null, 'Could not reach PayMongo.'];
+        }
+    }
+    $json = json_decode((string) $resp, true);
+    $err  = null;
+    if ($code < 200 || $code >= 300) {
+        $err = 'PayMongo error ' . $code . ': ' . ($json['errors'][0]['detail'] ?? substr((string) $resp, 0, 150));
+    }
+    return [$code, $json, $err];
+}
+
+// Creates a hosted checkout for one registration. Returns [checkout_url, error].
+function paymongo_create_checkout($reg_id, $user_id)
+{
+    $r = row("SELECT r.id, r.status, w.title, p.amount, p.payment_status, u.email, u.first_name, u.middle_name, u.last_name, u.phone
+              FROM registrations r
+              JOIN workshops w ON w.id = r.workshop_id
+              JOIN payments p ON p.registration_id = r.id
+              JOIN users u ON u.id = r.user_id
+              WHERE r.id = ? AND r.user_id = ?", [$reg_id, $user_id]);
+    if (!$r || !is_active($r['status']) || $r['payment_status'] !== 'Unpaid' || (float) $r['amount'] <= 0) {
+        return [null, "This registration cannot be paid online right now."];
+    }
+
+    $base = app_base_url();
+    [$code, $json, $err] = paymongo_request('POST', '/v2/checkout_sessions', ['data' => ['attributes' => [
+        'line_items'           => [[
+            'name'     => mb_substr($r['title'], 0, 100),
+            'amount'   => (int) round($r['amount'] * 100), // centavos
+            'currency' => 'PHP',
+            'quantity' => 1,
+        ]],
+        'payment_method_types' => paymongo_config()['methods'],
+        'success_url'          => $base . '/payment_return.php?reg=' . $r['id'],
+        'cancel_url'           => $base . '/payment_return.php?reg=' . $r['id'] . '&cancelled=1',
+        'reference_number'     => 'REG-' . $r['id'],
+        'description'          => 'Workshop registration #' . $r['id'],
+        'billing'              => ['name' => full_name($r['first_name'], $r['middle_name'], $r['last_name']),
+                                   'email' => $r['email'], 'phone' => $r['phone']],
+        'send_email_receipt'   => true,
+        'metadata'             => ['registration_id' => (string) $r['id']],
+    ]]]);
+    if ($err || empty($json['data']['attributes']['checkout_url'])) {
+        return [null, $err ?: 'PayMongo did not return a checkout page.'];
+    }
+    q("UPDATE payments SET checkout_session_id = ? WHERE registration_id = ?", [$json['data']['id'], $r['id']]);
+    return [$json['data']['attributes']['checkout_url'], null];
+}
+
+// Looks for a successful payment inside a checkout session object. Returns [paid(bool), method, payment_id, amount_centavos].
+function paymongo_session_paid($session)
+{
+    $attr = $session['attributes'] ?? [];
+    foreach ($attr['payments'] ?? [] as $pay) {
+        $pa = $pay['attributes'] ?? [];
+        if (($pa['status'] ?? '') === 'paid') {
+            $method = $pa['source']['type'] ?? ($pa['payment_method_type'] ?? ($attr['payment_method_used'] ?? 'online'));
+            return [true, $method, $pay['id'] ?? '', (int) ($pa['amount'] ?? 0)];
+        }
+    }
+    if (($attr['payment_intent']['attributes']['status'] ?? '') === 'succeeded') {
+        return [true, $attr['payment_method_used'] ?? 'online', $attr['payment_intent']['id'] ?? '',
+                (int) ($attr['payment_intent']['attributes']['amount'] ?? 0)];
+    }
+    return [false, null, null, 0];
+}
+
+// Marks a registration Paid from a PayMongo checkout session (used by the webhook, the return page and the admin sync).
+// Returns a short result: 'paid', 'already', 'not_paid', 'amount_mismatch' or 'not_found'.
+function paymongo_apply_session($session)
+{
+    $sid    = $session['id'] ?? '';
+    $attr   = $session['attributes'] ?? [];
+    $reg_id = (int) ($attr['metadata']['registration_id'] ?? 0);
+    if (!$reg_id && preg_match('/^REG-(\d+)$/', (string) ($attr['reference_number'] ?? ''), $m)) {
+        $reg_id = (int) $m[1];
+    }
+    $pay = row("SELECT registration_id, amount, payment_status, checkout_session_id FROM payments
+                WHERE checkout_session_id = ? OR registration_id = ? ORDER BY checkout_session_id = ? DESC LIMIT 1",
+               [$sid, $reg_id, $sid]);
+    if (!$pay) {
+        return 'not_found';
+    }
+    if ($pay['payment_status'] === 'Paid') {
+        return 'already';
+    }
+    [$paid, $method, $payment_id, $amount] = paymongo_session_paid($session);
+    if (!$paid) {
+        return 'not_paid';
+    }
+    // The amount received must cover the fee (PayMongo may add its fee on top when pass_on_fees is used).
+    if ($amount > 0 && $amount < (int) round($pay['amount'] * 100)) {
+        return 'amount_mismatch';
+    }
+    $done = q("UPDATE payments SET payment_status = 'Paid', payment_method = ?, reference_number = ?, payment_date = NOW()
+               WHERE registration_id = ? AND payment_status != 'Paid'",
+              [mb_substr('PayMongo - ' . ucfirst((string) $method), 0, 30), mb_substr($payment_id ?: $sid, 0, 50),
+               $pay['registration_id']])->affected_rows;
+    return $done ? 'paid' : 'already';
+}
+
+// Asks PayMongo for the latest state of a registration's checkout and applies it.
+function paymongo_sync_registration($reg_id)
+{
+    $p = row("SELECT checkout_session_id FROM payments WHERE registration_id = ?", [$reg_id]);
+    if (!$p || !$p['checkout_session_id']) {
+        return 'not_found';
+    }
+    [$code, $json, $err] = paymongo_request('GET', '/v2/checkout_sessions/' . rawurlencode($p['checkout_session_id']));
+    if ($code === 404) {
+        [$code, $json, $err] = paymongo_request('GET', '/v1/checkout_sessions/' . rawurlencode($p['checkout_session_id']));
+    }
+    if ($err || empty($json['data'])) {
+        return 'error';
+    }
+    return paymongo_apply_session($json['data']);
+}
