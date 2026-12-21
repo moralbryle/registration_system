@@ -23,6 +23,11 @@
 -- accepts only one statement at a time, run them one by one in order (1, 1b-i, 1b-ii, 2, 3, 3b, 4, result).
 -- Needs MySQL 8+.
 
+-- MySQL Workbench blocks some UPDATE statements by default (safe update mode, Error 1175).
+-- Run this first; the last line of the file turns it back on. Select your database first
+-- (usually "railway"), otherwise you get "Error 1046: No database selected".
+SET SQL_SAFE_UPDATES = 0;
+
 -- ---------- 1. Participants ----------
 INSERT INTO users (username, password, role, first_name, middle_name, last_name, email, phone)
 WITH RECURSIVE seq20(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM seq20 WHERE n < 20)
@@ -101,3 +106,5 @@ JOIN users u ON u.id = r.user_id AND u.username LIKE CONCAT('w', w.id, '-p%')
 LEFT JOIN payments p ON p.registration_id = r.id
 GROUP BY w.id, w.title, w.event_date, w.fee, w.max_slots
 ORDER BY w.event_date;
+
+SET SQL_SAFE_UPDATES = 1;
