@@ -71,10 +71,15 @@ if (isset($_POST['add_venue'])) {
 
 if (isset($_POST['add_workshop'])) {
     $time = trim($_POST['event_time'] ?? '');
+    $date = trim($_POST['event_date'] ?? '');
+    $d    = DateTime::createFromFormat('!Y-m-d', $date);
+    if (preg_match('/^\d{4}-\d{2}-\d{2}$/', $date) !== 1 || !$d || $d->format('Y-m-d') !== $date) {
+        redirect("admin.php", "Please enter a valid event date (4-digit year).", "error");
+    }
     q("INSERT INTO workshops (venue_id, title, category, instructor, description, event_date, event_time, fee, max_slots)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
       [(int) $_POST['venue_id'], trim($_POST['title']), trim($_POST['category']), trim($_POST['instructor']),
-       trim($_POST['description']), $_POST['event_date'], $time === '' ? null : $time,
+       trim($_POST['description']), $date, $time === '' ? null : $time,
        max(0, (float) $_POST['fee']), max(1, (int) $_POST['max_slots'])]);
     redirect("admin.php", "Workshop added successfully.");
 }
