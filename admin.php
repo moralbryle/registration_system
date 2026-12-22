@@ -860,9 +860,8 @@ $history = rows("
             </select>
             <select id="regAttend" onchange="regFiltersChanged()">
                 <option value="all">All attendance</option>
-                <option value="unverified">Not verified (held)</option>
                 <option value="verified">Attended</option>
-                <option value="upcoming">Not yet held</option>
+                <option value="unverified">Did not attend</option>
             </select>
             <button type="button" class="btn-sm reg-clear" onclick="clearRegFilters()">Clear filters</button>
         </div>
