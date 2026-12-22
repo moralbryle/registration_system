@@ -28,6 +28,9 @@ function paymongo_config()
         'methods'        => array_values(array_filter(array_map('trim', is_array($methods) ? $methods : explode(',', $methods)))),
         'api_base'       => rtrim($p['api_base'] ?? $env('PAYMONGO_API_BASE', 'https://api.paymongo.com'), '/'),
         'app_url'        => rtrim($p['app_url'] ?? $env('APP_URL'), '/'),
+        // Demo payment mode: a built-in TEST checkout page, no PayMongo account needed.
+        'demo'           => in_array(strtolower((string) ($file['payment_demo'] ?? $env('PAYMENT_DEMO', ''))),
+                                     ['1', 'true', 'yes', 'on'], true),
     ];
     return $c;
 }
@@ -35,6 +38,19 @@ function paymongo_config()
 function paymongo_enabled()
 {
     return paymongo_config()['secret_key'] !== '';
+}
+
+// Demo payment mode (PAYMENT_DEMO=1): participants pay on a built-in TEST page and the registration
+// becomes Paid automatically. A real PayMongo key always takes over from demo mode.
+function payment_demo_enabled()
+{
+    return !paymongo_enabled() && paymongo_config()['demo'];
+}
+
+// Online payment of either kind (PayMongo or demo) is available.
+function online_payments_enabled()
+{
+    return paymongo_enabled() || payment_demo_enabled();
 }
 
 // Base address of this app, used for the success / cancel links.
@@ -175,7 +191,11 @@ function paymongo_self_test()
     $c = paymongo_config();
     $out = [];
     if ($c['secret_key'] === '') {
-        $out[] = [false, 'PAYMONGO_SECRET_KEY is not set for this website. In Railway, add it under the WEB service > Variables (not the MySQL service), then redeploy.'];
+        if ($c['demo']) {
+            $out[] = [true, 'Online payments are ON: participants pay on the payment page and are marked Paid automatically.'];
+            return $out;
+        }
+        $out[] = [false, 'PAYMONGO_SECRET_KEY is not set for this website. In Railway, add it under the WEB service > Variables (not the MySQL service), then redeploy. Or, for testing without PayMongo, add PAYMENT_DEMO = 1.'];
         return $out;
     }
     $prefix = substr($c['secret_key'], 0, 8);

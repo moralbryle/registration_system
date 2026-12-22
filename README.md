@@ -38,11 +38,15 @@ For Gmail SMTP, use an **App Password** (Google Account > Security > 2-Step Veri
 
 If email is not set up, each email is marked **Failed** with the reason, and you can press **Retry failed emails** in Workshop > Notification History after fixing the settings.
 
+## Demo payments (testing without PayMongo)
+Set the variable `PAYMENT_DEMO` = `1` (Railway: web service > Variables; XAMPP: `'payment_demo' => true` in `config.php`). **Pay Online** then opens a built-in **TEST payment page** (`demo_checkout.php`): the participant picks GCash, Maya or card, clicks *Pay (test)*, and the registration becomes **Paid automatically** with a `DEMO-...` reference - no PayMongo account, no real money. Revenue, Reports and certificates update as with a real payment. When `PAYMONGO_SECRET_KEY` is set, real PayMongo takes over automatically.
+
 ## Online payments (PayMongo)
 1. Create a PayMongo account and get your **test** keys (Dashboard > Developers). Test mode moves no real money.
 2. Set `PAYMONGO_SECRET_KEY` (`sk_test_...`) in `config.php` or in Railway's Variables.
 3. On a public site (Railway): Dashboard > Developers > Webhooks > add `https://<your-site>/paymongo_webhook.php`, event `checkout_session.payment.paid`. Copy its secret into `PAYMONGO_WEBHOOK_SECRET`.
-4. Optional: `PAYMONGO_METHODS` (default `gcash,paymaya,card,qrph`) - list only methods enabled on your account. `APP_URL` if the site address is detected wrongly.
+4. Optional: `PAYMONGO_METHODS` (default `gcash,card`; add `paymaya`, `qrph`, `grab_pay`... only if they are enabled on your PayMongo account - if PayMongo refuses the list, the app retries with fewer methods). `APP_URL` if the site address is detected wrongly.
+5. Log in as admin > **Registrations** > **Test PayMongo**. It checks the key, test/live mode, the site address and the webhook secret, and creates an unpaid test checkout to prove PayMongo accepts the key (no one is charged). It shows PayMongo's exact error if something is wrong.
 
 How a payment is confirmed: PayMongo calls `paymongo_webhook.php` (signature-checked), and when the participant returns, `payment_return.php` also asks PayMongo for the result - so it works on XAMPP too, where PayMongo cannot reach your computer. The admin's **Check online payments** button re-checks any that are still Unpaid. A payment is only marked Paid if the amount covers the fee.
 

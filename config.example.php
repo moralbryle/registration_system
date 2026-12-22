@@ -29,12 +29,17 @@ return [
         'api_key'   => '',
     ],
 
+    // Demo payment mode, for testing without a PayMongo account: participants pay on a built-in
+    // TEST page and are marked Paid automatically (no real money). Same as PAYMENT_DEMO=1 on Railway.
+    // A PayMongo secret key below always takes over from demo mode.
+    'payment_demo' => false,
+
     // Online payments with PayMongo (GCash, Maya, cards, QR Ph). Leave 'secret_key' empty to turn it off:
     // participants then use the manual GCash / bank / cash form and the admin verifies payments by hand.
     // Keys: PayMongo Dashboard > Developers. Use the TEST keys (sk_test_...) for your demo: no real money moves.
     'paymongo' => [
         'secret_key'     => '',                        // sk_test_... or sk_live_...
         'webhook_secret' => '',                        // whsk_... from the webhook you add for paymongo_webhook.php
-        'methods'        => 'gcash,paymaya,card,qrph', // only methods enabled on your PayMongo account
+        'methods'        => 'gcash,card',              // add paymaya, qrph... only if enabled on your account
     ],
 ];

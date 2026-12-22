@@ -831,6 +831,8 @@ $history = rows("
                 <?php if (paymongo_enabled()): ?>
                     <span class="online-on">Online payments: ON (PayMongo)</span>
                     <button type="submit" name="sync_online" value="1" class="btn-sm btn-blue">Check online payments</button>
+                <?php elseif (payment_demo_enabled()): ?>
+                    <span class="online-on">Online payments: ON</span>
                 <?php else: ?>
                     <span class="online-off">Online payments: OFF (no PayMongo key)</span>
                 <?php endif; ?>

@@ -23,8 +23,21 @@ if (isset($_POST['register_workshop'])) {
     redirect($self, $msg);
 }
 
-// Online payment: send the participant to PayMongo's checkout page. The payment becomes Paid automatically.
+// Online payment: send the participant to PayMongo's checkout page (or the built-in TEST page in
+// demo mode). The payment becomes Paid automatically.
 if (isset($_POST['pay_online'])) {
+    if (payment_demo_enabled()) {
+        $demo_reg = (int) $_POST['reg_id'];
+        $ok = row("SELECT r.id FROM registrations r JOIN payments p ON p.registration_id = r.id
+                   WHERE r.id = ? AND r.user_id = ? AND r.status IN " . ACTIVE_SQL . " AND p.payment_status = 'Unpaid' AND p.amount > 0",
+                  [$demo_reg, $user_id]);
+        if (!$ok) {
+            redirect($self, "This registration cannot be paid online right now.", "error");
+        }
+        $token = 'demo_' . bin2hex(random_bytes(8));
+        q("UPDATE payments SET checkout_session_id = ? WHERE registration_id = ?", [$token, $demo_reg]);
+        redirect("demo_checkout.php?reg=" . $demo_reg . "&t=" . $token);
+    }
     if (!paymongo_enabled()) {
         redirect($self, "Online payment is not set up yet. Please pay in cash at the registrar window.", "error");
     }
@@ -40,7 +53,7 @@ if (isset($_POST['submit_payment'])) {
     $reg_id = (int) $_POST['reg_id'];
     $method = $_POST['payment_method'];
     // With online payment turned on, only cash at the window is entered by hand.
-    if (paymongo_enabled() && $method !== 'Cash') {
+    if (online_payments_enabled() && $method !== 'Cash') {
         redirect($self, "Please use Pay Online for GCash, Maya or card payments.", "error");
     }
     $ref    = trim($_POST['reference_number']);

@@ -13,6 +13,12 @@
 -- Run it in phpMyAdmin (select your database > SQL tab) or Railway's MySQL console.
 -- ============================================================================
 
+-- MySQL Workbench blocks some UPDATE/DELETE statements by default ("safe update mode",
+-- Error 1175). This turns it off for this script only; it is switched back on at the end.
+-- Also make sure your database (usually "railway") is selected first: double-click it under
+-- SCHEMAS so it is bold, otherwise you get "Error 1046: No database selected".
+SET SQL_SAFE_UPDATES = 0;
+
 
 -- ---------- 1. Registration statuses: Confirmed / Rescheduled / Waitlisted / Cancelled ----------
 SET @sql = (SELECT IF(COUNT(*) = 0,
@@ -154,3 +160,5 @@ SELECT
     (SELECT COUNT(*) FROM workshops)                        AS workshops,
     (SELECT COUNT(*) FROM registrations)                    AS registrations,
     (SELECT COUNT(*) FROM payments)                         AS payments;
+
+SET SQL_SAFE_UPDATES = 1;

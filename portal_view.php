@@ -138,12 +138,16 @@
         <p>Workshop: <strong id="payTitle"></strong></p>
         <p>Amount to Pay: <strong>₱<span id="payAmount"></span></strong></p>
 
-        <?php if (paymongo_enabled()): ?>
+        <?php if (online_payments_enabled()): ?>
         <form method="POST">
             <?= csrf_field() ?>
             <input type="hidden" name="reg_id" class="pay-reg-id">
             <button type="submit" name="pay_online" value="1" class="btn-green pay-online-btn">Pay Online &mdash; GCash, Maya or Card</button>
-            <p class="pay-online-note">You'll go to PayMongo's secure checkout page. Your payment is confirmed automatically &mdash; no need to wait for the admin.</p>
+            <?php if (payment_demo_enabled()): ?>
+                <p class="pay-online-note">You'll go to the payment page. Your registration is marked Paid automatically &mdash; no need to wait for the admin.</p>
+            <?php else: ?>
+                <p class="pay-online-note">You'll go to PayMongo's secure checkout page. Your payment is confirmed automatically &mdash; no need to wait for the admin.</p>
+            <?php endif; ?>
         </form>
 
         <div class="pay-divider"><span>or pay in cash</span></div>

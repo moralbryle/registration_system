@@ -19,6 +19,12 @@
 -- Run it in MySQL Workbench (select your database first) or Railway's MySQL console.
 -- ============================================================================
 
+-- MySQL Workbench blocks some UPDATE/DELETE statements by default ("safe update mode",
+-- Error 1175). This turns it off for this script only; it is switched back on at the end.
+-- Also make sure your database (usually "railway") is selected first: double-click it under
+-- SCHEMAS so it is bold, otherwise you get "Error 1046: No database selected".
+SET SQL_SAFE_UPDATES = 0;
+
 -- Numbers 1 to 20 (one per participant).
 DROP TEMPORARY TABLE IF EXISTS seq20;
 CREATE TEMPORARY TABLE seq20 (n INT PRIMARY KEY);
@@ -150,3 +156,5 @@ JOIN users u ON u.id = r.user_id AND u.username LIKE CONCAT('w', w.id, '-p%')
 LEFT JOIN payments p ON p.registration_id = r.id
 GROUP BY w.id, w.title, w.event_date, w.fee, w.max_slots
 ORDER BY w.event_date;
+
+SET SQL_SAFE_UPDATES = 1;
