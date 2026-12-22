@@ -806,7 +806,7 @@ $history = rows("
                         <?php elseif ($x['event_date'] > date('Y-m-d')): ?>
                             <small>Not yet held</small>
                         <?php else: ?>
-                            <?= $x['attended'] ? 'Attended' : 'Not verified' ?>
+                            <?= $x['attended'] ? 'Attended' : 'Did not attend' ?>
                         <?php endif; ?>
                     </td>
                 </tr>
@@ -939,7 +939,7 @@ $history = rows("
                             <?= csrf_field() ?>
                             <input type="hidden" name="toggle_attend" value="<?= $row['reg_id'] ?>">
                             <button type="submit" class="badge <?= $row['attended'] ? 'badge-paid' : 'badge-unpaid' ?>">
-                                <?= $row['attended'] ? 'Attended' : 'Not verified' ?> (Click to change)
+                                <?= $row['attended'] ? 'Attended' : 'Did not attend' ?> (Click to change)
                             </button>
                         </form>
                     <?php endif; ?>
