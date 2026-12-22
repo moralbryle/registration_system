@@ -281,6 +281,18 @@ if (isset($_POST['update_workshop_status'])) {
     redirect("admin.php", $msg, $ok ? "success" : "error");
 }
 
+// Checks the PayMongo settings and connection and shows the result (no one is charged).
+if (isset($_POST['test_paymongo'])) {
+    $lines = [];
+    foreach (paymongo_self_test() as [$ok, $text]) {
+        $lines[] = ($ok === true ? '[OK] ' : ($ok === false ? '[PROBLEM] ' : '')) . $text;
+    }
+    $has_problem = (bool) array_filter($lines, fn($l) => strpos($l, '[PROBLEM]') === 0);
+    redirect("admin.php", "PayMongo test:
+" . implode("
+", $lines), $has_problem ? "error" : "success");
+}
+
 // Asks PayMongo about online checkouts that are still Unpaid (in case a webhook did not arrive).
 if (isset($_POST['sync_online'])) {
     if (!paymongo_enabled()) {
@@ -814,13 +826,16 @@ $history = rows("
             <button type="button" class="chip chip-amber" data-quick="verify_pay" onclick="quickFilter('verify_pay')">Payments to verify <span><?= $reg_quick['verify_pay'] ?></span></button>
             <button type="button" class="chip chip-blue" data-quick="verify_attend" onclick="quickFilter('verify_attend')">Attendance to verify <span><?= $reg_quick['verify_attend'] ?></span></button>
             <button type="button" class="chip chip-red" data-quick="unpaid" onclick="quickFilter('unpaid')">Unpaid <span><?= $reg_quick['unpaid'] ?></span></button>
-            <?php if (paymongo_enabled()): ?>
-                <form method="POST" class="inline online-sync">
-                    <?= csrf_field() ?>
+            <form method="POST" class="inline online-sync">
+                <?= csrf_field() ?>
+                <?php if (paymongo_enabled()): ?>
                     <span class="online-on">Online payments: ON (PayMongo)</span>
                     <button type="submit" name="sync_online" value="1" class="btn-sm btn-blue">Check online payments</button>
-                </form>
-            <?php endif; ?>
+                <?php else: ?>
+                    <span class="online-off">Online payments: OFF (no PayMongo key)</span>
+                <?php endif; ?>
+                <button type="submit" name="test_paymongo" value="1" class="btn-sm reg-clear">Test PayMongo</button>
+            </form>
         </div>
 
         <div class="reg-toolbar">

@@ -753,3 +753,5 @@ select option { font-weight: normal; color: #111827; }
 
 .form-grid-3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; }
 @media (max-width: 800px) { .form-grid-3 { grid-template-columns: 1fr; } }
+.online-off { font-size: 12px; color: #92400e; background: #fffbeb; border-radius: 999px; padding: 4px 10px; }
+.msg-success, .msg-error { white-space: pre-line; }

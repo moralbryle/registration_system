@@ -6,7 +6,7 @@
 // Settings (config.php 'paymongo' => [...] or environment variables):
 //   PAYMONGO_SECRET_KEY      sk_test_... (test mode) or sk_live_...
 //   PAYMONGO_WEBHOOK_SECRET  whsk_... secret of the webhook endpoint (for paymongo_webhook.php)
-//   PAYMONGO_METHODS         optional, default "gcash,paymaya,card,qrph"
+//   PAYMONGO_METHODS         optional, default "gcash,card" (add paymaya, qrph, grab_pay... if enabled on your account)
 //   APP_URL                  optional, e.g. https://your-app.up.railway.app (detected automatically)
 
 function paymongo_config()
@@ -21,10 +21,10 @@ function paymongo_config()
         $v = getenv($name);
         return ($v !== false && $v !== '') ? $v : $default;
     };
-    $methods = $p['methods'] ?? $env('PAYMONGO_METHODS', 'gcash,paymaya,card,qrph');
+    $methods = $p['methods'] ?? $env('PAYMONGO_METHODS', 'gcash,card');
     $c = [
-        'secret_key'     => $p['secret_key']     ?? $env('PAYMONGO_SECRET_KEY'),
-        'webhook_secret' => $p['webhook_secret'] ?? $env('PAYMONGO_WEBHOOK_SECRET'),
+        'secret_key'     => trim($p['secret_key']     ?? $env('PAYMONGO_SECRET_KEY')),
+        'webhook_secret' => trim($p['webhook_secret'] ?? $env('PAYMONGO_WEBHOOK_SECRET')),
         'methods'        => array_values(array_filter(array_map('trim', is_array($methods) ? $methods : explode(',', $methods)))),
         'api_base'       => rtrim($p['api_base'] ?? $env('PAYMONGO_API_BASE', 'https://api.paymongo.com'), '/'),
         'app_url'        => rtrim($p['app_url'] ?? $env('APP_URL'), '/'),
@@ -114,29 +114,108 @@ function paymongo_create_checkout($reg_id, $user_id)
         return [null, "This registration cannot be paid online right now."];
     }
 
-    $base = app_base_url();
-    [$code, $json, $err] = paymongo_request('POST', '/v2/checkout_sessions', ['data' => ['attributes' => [
+    $base  = app_base_url();
+    $attrs = [
         'line_items'           => [[
             'name'     => mb_substr($r['title'], 0, 100),
             'amount'   => (int) round($r['amount'] * 100), // centavos
             'currency' => 'PHP',
             'quantity' => 1,
         ]],
-        'payment_method_types' => paymongo_config()['methods'],
         'success_url'          => $base . '/payment_return.php?reg=' . $r['id'],
         'cancel_url'           => $base . '/payment_return.php?reg=' . $r['id'] . '&cancelled=1',
         'reference_number'     => 'REG-' . $r['id'],
         'description'          => 'Workshop registration #' . $r['id'],
         'billing'              => ['name' => full_name($r['first_name'], $r['middle_name'], $r['last_name']),
-                                   'email' => $r['email'], 'phone' => $r['phone']],
+                                   'email' => $r['email']],
         'send_email_receipt'   => true,
         'metadata'             => ['registration_id' => (string) $r['id']],
-    ]]]);
+    ];
+    [$json, $err] = paymongo_create_session($attrs);
     if ($err || empty($json['data']['attributes']['checkout_url'])) {
         return [null, $err ?: 'PayMongo did not return a checkout page.'];
     }
     q("UPDATE payments SET checkout_session_id = ? WHERE registration_id = ?", [$json['data']['id'], $r['id']]);
     return [$json['data']['attributes']['checkout_url'], null];
+}
+
+// Creates a checkout session (POST /v1/checkout_sessions). If PayMongo refuses the list of
+// payment methods (a method not enabled on the account), it retries with fewer methods.
+// Returns [json, error].
+function paymongo_create_session($attrs)
+{
+    $configured = paymongo_config()['methods'] ?: ['gcash', 'card'];
+    $tries = [$configured];
+    foreach ([['gcash', 'card'], ['card'], ['gcash']] as $fallback) {
+        if (!in_array($fallback, $tries, true)) {
+            $tries[] = $fallback;
+        }
+    }
+    $first_err = null;
+    foreach ($tries as $methods) {
+        $attrs['payment_method_types'] = array_values($methods);
+        [$code, $json, $err] = paymongo_request('POST', '/v1/checkout_sessions', ['data' => ['attributes' => $attrs]]);
+        if (!$err) {
+            return [$json, null];
+        }
+        $first_err = $first_err ?? $err;
+        // Only a 400 (bad request) can be fixed by trying other methods; a wrong key, a network
+        // problem or a PayMongo outage will not.
+        if ($code !== 400) {
+            break;
+        }
+    }
+    return [null, $first_err];
+}
+
+// Admin diagnostic: checks the settings and that PayMongo accepts the key, without charging anyone.
+// Returns a list of [ok(bool|null), text] lines.
+function paymongo_self_test()
+{
+    $c = paymongo_config();
+    $out = [];
+    if ($c['secret_key'] === '') {
+        $out[] = [false, 'PAYMONGO_SECRET_KEY is not set for this website. In Railway, add it under the WEB service > Variables (not the MySQL service), then redeploy.'];
+        return $out;
+    }
+    $prefix = substr($c['secret_key'], 0, 8);
+    if (strpos($c['secret_key'], 'sk_test_') === 0) {
+        $out[] = [true, 'Secret key found (TEST mode, ' . $prefix . '...). No real money moves.'];
+    } elseif (strpos($c['secret_key'], 'sk_live_') === 0) {
+        $out[] = [true, 'Secret key found (LIVE mode, ' . $prefix . '...). Real payments.'];
+    } else {
+        $out[] = [false, 'The secret key should start with sk_test_ or sk_live_ (it starts with "' . $prefix . '"). Did you paste the PUBLIC key (pk_...) instead?'];
+    }
+    $out[] = [null, 'Payment methods requested: ' . implode(', ', $c['methods'] ?: ['gcash', 'card']) . '.'];
+    $out[] = [null, 'Return address for participants: ' . app_base_url() . '/payment_return.php'];
+    if (strpos(app_base_url(), 'https://') !== 0 && !preg_match('#^http://(localhost|127\.0\.0\.1)([:/]|$)#', app_base_url())) {
+        $out[] = [false, 'The site address is not https. Set APP_URL (e.g. https://your-app.up.railway.app) in the web service Variables.'];
+    }
+
+    // A real (unpaid) P100 test checkout: proves the key, the request format and the methods.
+    [$json, $err] = paymongo_create_session([
+        'line_items'       => [['name' => 'Connection test', 'amount' => 10000, 'currency' => 'PHP', 'quantity' => 1]],
+        'success_url'      => app_base_url() . '/admin.php',
+        'cancel_url'       => app_base_url() . '/admin.php',
+        'reference_number' => 'TEST-' . date('YmdHis'),
+        'description'      => 'Connection test from the admin panel (not a real payment)',
+    ]);
+    if ($err) {
+        $out[] = [false, 'PayMongo refused the test checkout: ' . $err];
+        if (strpos($err, ' 401') !== false) {
+            $out[] = [false, 'A 401 means the key is wrong or has extra spaces. Copy the SECRET key again from PayMongo Dashboard > Developers.'];
+        }
+    } else {
+        $used = $json['data']['attributes']['payment_method_types'] ?? [];
+        $out[] = [true, 'PayMongo accepted the key and created a test checkout' . ($used ? ' (methods: ' . implode(', ', $used) . ')' : '') . '. Online payment is working.'];
+    }
+
+    if ($c['webhook_secret'] === '') {
+        $out[] = [false, 'PAYMONGO_WEBHOOK_SECRET is not set. Payments still turn Paid when participants return to the site or when you press "Check online payments", but not automatically in the background.'];
+    } else {
+        $out[] = [true, 'Webhook secret found. PayMongo should send events to ' . app_base_url() . '/paymongo_webhook.php'];
+    }
+    return $out;
 }
 
 // Looks for a successful payment inside a checkout session object. Returns [paid(bool), method, payment_id, amount_centavos].
@@ -198,9 +277,9 @@ function paymongo_sync_registration($reg_id)
     if (!$p || !$p['checkout_session_id']) {
         return 'not_found';
     }
-    [$code, $json, $err] = paymongo_request('GET', '/v2/checkout_sessions/' . rawurlencode($p['checkout_session_id']));
+    [$code, $json, $err] = paymongo_request('GET', '/v1/checkout_sessions/' . rawurlencode($p['checkout_session_id']));
     if ($code === 404) {
-        [$code, $json, $err] = paymongo_request('GET', '/v1/checkout_sessions/' . rawurlencode($p['checkout_session_id']));
+        [$code, $json, $err] = paymongo_request('GET', '/v2/checkout_sessions/' . rawurlencode($p['checkout_session_id']));
     }
     if ($err || empty($json['data'])) {
         return 'error';
