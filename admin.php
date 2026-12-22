@@ -947,7 +947,7 @@ $history = rows("
                 </td>
                 <td>
                     <?php if (certificate_ready($row['status'], $row['payment_status'], $row['event_date'], $row['attended'])): ?>
-                        <span class="badge badge-paid">Ready</span>
+                        <a href="certificate.php?id=<?= $row['reg_id'] ?>" target="_blank" class="badge badge-paid" style="cursor:pointer; text-decoration:underline;" title="Open certificate">Ready</a>
                     <?php else: ?>
                         <small>Locked</small>
                     <?php endif; ?>
